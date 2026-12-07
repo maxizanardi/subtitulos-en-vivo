@@ -176,6 +176,9 @@
   const addFinal = text => {
     text = text.trim();
     if (!text) return;
+    // Android a veces manda la misma frase dos veces (al parar o al reiniciar): no repetirla.
+    const norm = t => t.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/\s+/g, ' ').trim();
+    if (lastLine && lastLine.isConnected && norm(lastLine.textContent) === norm(text)) return;
     const p = document.createElement('p');
     p.className = 'line';
     p.textContent = text.charAt(0).toUpperCase() + text.slice(1);
@@ -235,7 +238,7 @@
 
   const stop = () => {
     listening = false;
-    if (rec) { rec.onend = null; try { rec.stop(); } catch {} }
+    if (rec) { rec.onend = null; rec.onresult = null; try { rec.abort(); } catch {} }
     if (interimEl.textContent) { addFinal(interimEl.textContent); interimEl.textContent = ''; }
     if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
     $('glassesDot').textContent = 'Tocá la pantalla para empezar';
