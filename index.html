@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Subtítulos en vivo</title>
+<link rel="manifest" href="manifest.json">
+<style>
+  :root {
+    --bg: #000;
+    --fg: #ffffff;
+    --dim: #8a8a8a;
+    --accent: #22c55e;
+    --danger: #ef4444;
+    --panel: #111;
+    --size: 40px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+
+  header { display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+    padding: 10px 16px; padding-top: max(10px, env(safe-area-inset-top));
+    background: var(--panel); border-bottom: 1px solid #222; }
+  header select, header button { font: inherit; font-size: 16px; color: var(--fg);
+    background: #1d1d1d; border: 1px solid #333; border-radius: 10px; padding: 8px 10px; }
+  header button { min-width: 44px; }
+  .spacer { flex: 1; }
+
+  #captions { flex: 1; overflow-y: auto; padding: 16px; font-size: var(--size);
+    line-height: 1.25; font-weight: 600; word-wrap: break-word; scroll-behavior: smooth; }
+  #captions p { margin: 0 0 .4em; }
+  #captions .old { opacity: .55; }
+  #interim { color: var(--dim); font-style: italic; }
+  #hint { color: var(--dim); font-size: 20px; font-weight: 400; }
+
+  footer { padding: 12px 16px; padding-bottom: max(12px, env(safe-area-inset-bottom));
+    background: var(--panel); border-top: 1px solid #222; display: flex; gap: 10px; align-items: center; }
+  #toggle { flex: 1; font-size: 22px; font-weight: 700; padding: 18px; border: 0;
+    border-radius: 14px; background: var(--accent); color: #000; }
+  #toggle.on { background: var(--danger); color: #fff; }
+  #status { font-size: 14px; color: var(--dim); min-height: 1em; padding: 0 16px 6px; background: var(--panel); }
+  #status.err { color: #fca5a5; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+    background: var(--danger); margin-right: 6px; animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+
+  /* Modo lentes: solo texto, fondo negro (en los lentes el negro es transparente) */
+  body.glasses header, body.glasses footer, body.glasses #status, body.glasses #legal { display: none; }
+  body.glasses #captions { padding: 24px; }
+  #exitGlasses { display: none; position: fixed; top: 8px; right: 8px; opacity: .35;
+    background: #222; color: #fff; border: 0; border-radius: 8px; padding: 6px 10px; font-size: 14px; }
+  body.glasses #exitGlasses { display: block; }
+
+  #legal { font-size: 12px; color: #666; padding: 0 16px 8px; background: var(--panel); }
+  #unsupported { display: none; padding: 24px; font-size: 20px; line-height: 1.4; }
+</style>
+</head>
+<body>
+  <header>
+    <select id="lang" aria-label="Idioma">
+      <option value="es-ES">Español (España)</option>
+      <option value="es-MX">Español (México)</option>
+      <option value="es-AR">Español (Argentina)</option>
+      <option value="es-CO">Español (Colombia)</option>
+      <option value="es-CL">Español (Chile)</option>
+      <option value="es-US">Español (EE. UU.)</option>
+      <option value="en-US">English (US)</option>
+      <option value="en-GB">English (UK)</option>
+      <option value="en-AU">English (Australia)</option>
+    </select>
+    <button id="smaller" aria-label="Letra más chica">A−</button>
+    <button id="bigger" aria-label="Letra más grande">A+</button>
+    <select id="color" aria-label="Color del texto">
+      <option value="#ffffff">Blanco</option>
+      <option value="#facc15">Amarillo</option>
+      <option value="#4ade80">Verde</option>
+      <option value="#67e8f9">Celeste</option>
+    </select>
+    <span class="spacer"></span>
+    <button id="clear" aria-label="Borrar texto">Borrar</button>
+    <button id="glassesBtn" aria-label="Modo lentes">Modo lentes</button>
+  </header>
+
+  <div id="unsupported">
+    Este navegador no permite reconocimiento de voz.<br><br>
+    Abrí este link en <b>Chrome</b> (Android o computadora) o en <b>Safari</b> (iPhone).
+  </div>
+
+  <main id="captions" aria-live="polite">
+    <p id="hint">Tocá <b>Empezar</b> y permití el micrófono. El texto aparece acá en grande.</p>
+    <span id="interim"></span>
+  </main>
+
+  <div id="status"></div>
+  <div id="legal">Transcripción automática: puede tener errores. No reemplaza a un intérprete en situaciones médicas, legales o de emergencia.</div>
+  <footer>
+    <button id="toggle">Empezar</button>
+  </footer>
+  <button id="exitGlasses">Salir</button>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const captions = $('captions'), interimEl = $('interim'), statusEl = $('status');
+  const MAX_LINES = 40;
+
+  // ---------- Preferencias guardadas ----------
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('sub_' + k); return v === null ? d : v; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem('sub_' + k, v); } catch {} }
+  };
+  const guessLang = () => {
+    const n = (navigator.language || 'es-ES');
+    const opt = [...$('lang').options].find(o => o.value.toLowerCase() === n.toLowerCase())
+      || [...$('lang').options].find(o => o.value.slice(0, 2) === n.slice(0, 2).toLowerCase());
+    return opt ? opt.value : 'es-ES';
+  };
+  let size = parseInt(store.get('size', '40'), 10);
+  $('lang').value = store.get('lang', guessLang());
+  $('color').value = store.get('color', '#ffffff');
+  const applyStyle = () => {
+    document.documentElement.style.setProperty('--size', size + 'px');
+    document.documentElement.style.setProperty('--fg', $('color').value);
+  };
+  applyStyle();
+
+  $('smaller').onclick = () => { size = Math.max(20, size - 6); store.set('size', size); applyStyle(); };
+  $('bigger').onclick = () => { size = Math.min(110, size + 6); store.set('size', size); applyStyle(); };
+  $('color').onchange = () => { store.set('color', $('color').value); applyStyle(); };
+  $('clear').onclick = () => { captions.querySelectorAll('p.line').forEach(p => p.remove()); interimEl.textContent = ''; };
+  $('glassesBtn').onclick = () => { document.body.classList.add('glasses'); };
+  $('exitGlasses').onclick = () => { document.body.classList.remove('glasses'); };
+
+  const setStatus = (html, err = false) => { statusEl.innerHTML = html; statusEl.classList.toggle('err', err); };
+
+  if (!SR) {
+    $('unsupported').style.display = 'block';
+    captions.style.display = 'none';
+    $('toggle').disabled = true;
+    return;
+  }
+
+  // ---------- Mantener la pantalla prendida ----------
+  let wakeLock = null;
+  const keepAwake = async () => {
+    try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && listening) keepAwake();
+  });
+
+  // ---------- Reconocimiento ----------
+  let rec = null, listening = false, lastLine = null;
+
+  const addFinal = text => {
+    text = text.trim();
+    if (!text) return;
+    const p = document.createElement('p');
+    p.className = 'line';
+    p.textContent = text.charAt(0).toUpperCase() + text.slice(1);
+    captions.insertBefore(p, interimEl);
+    if (lastLine) lastLine.classList.add('old');
+    lastLine = p;
+    const lines = captions.querySelectorAll('p.line');
+    if (lines.length > MAX_LINES) lines[0].remove();
+    $('hint') && $('hint').remove();
+  };
+
+  const scrollDown = () => { captions.scrollTop = captions.scrollHeight; };
+
+  const start = () => {
+    rec = new SR();
+    rec.lang = $('lang').value;
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+
+    rec.onresult = e => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        if (r.isFinal) addFinal(r[0].transcript);
+        else interim += r[0].transcript;
+      }
+      interimEl.textContent = interim;
+      scrollDown();
+    };
+    rec.onstart = () => setStatus('<span class="dot"></span>Escuchando…');
+    rec.onerror = e => {
+      const msgs = {
+        'not-allowed': 'Permiso de micrófono denegado. Habilitalo en la configuración del navegador.',
+        'service-not-allowed': 'El navegador bloqueó el reconocimiento de voz. En iPhone, activá Siri y Dictado.',
+        'audio-capture': 'No se encontró micrófono.',
+        'network': 'Sin conexión: el reconocimiento necesita internet.',
+      };
+      if (e.error === 'no-speech' || e.error === 'aborted') return; // se reinicia solo
+      setStatus(msgs[e.error] || ('Error: ' + e.error), true);
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture') stop();
+    };
+    // Chrome corta tras unos segundos de silencio: si seguimos escuchando, reiniciamos.
+    rec.onend = () => {
+      if (interimEl.textContent) { addFinal(interimEl.textContent); interimEl.textContent = ''; }
+      if (listening) setTimeout(() => { try { rec.start(); } catch {} }, 250);
+    };
+    try { rec.start(); } catch (err) { setStatus('No se pudo iniciar: ' + err.message, true); return; }
+    listening = true;
+    keepAwake();
+    $('toggle').textContent = 'Parar';
+    $('toggle').classList.add('on');
+  };
+
+  const stop = () => {
+    listening = false;
+    if (rec) { rec.onend = null; try { rec.stop(); } catch {} }
+    if (interimEl.textContent) { addFinal(interimEl.textContent); interimEl.textContent = ''; }
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    $('toggle').textContent = 'Empezar';
+    $('toggle').classList.remove('on');
+    setStatus('');
+  };
+
+  $('toggle').onclick = () => listening ? stop() : start();
+  $('lang').onchange = () => {
+    store.set('lang', $('lang').value);
+    if (listening) { stop(); start(); }
+  };
+
+  if (!window.isSecureContext) setStatus('Ojo: el micrófono solo funciona con https:// o en localhost.', true);
+})();
+</script>
+</body>
+</html>
