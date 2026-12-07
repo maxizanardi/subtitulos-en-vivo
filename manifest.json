@@ -1,6 +1,6 @@
 {
-  "name": "Subtítulos en vivo",
-  "short_name": "Subtítulos",
+  "name": "ViVoz · Subtítulos en vivo",
+  "short_name": "ViVoz",
   "start_url": ".",
   "display": "standalone",
   "background_color": "#000000",
