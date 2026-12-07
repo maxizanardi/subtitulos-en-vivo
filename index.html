@@ -49,7 +49,13 @@
 
   /* Modo lentes: solo texto, fondo negro (en los lentes el negro es transparente) */
   body.glasses header, body.glasses footer, body.glasses #status, body.glasses #legal { display: none; }
-  body.glasses #captions { padding: 24px; }
+  body.glasses #captions { padding: 20px; display: flex; flex-direction: column; justify-content: flex-end; }
+  /* En lentes: solo las 2 ultimas frases + lo que se esta escuchando */
+  body.glasses #captions p.line { display: none; }
+  body.glasses #captions p.line.recent { display: block; }
+  body.glasses #hint { display: block; }
+  #glassesDot { display: none; position: fixed; top: 10px; left: 12px; font-size: 14px; color: var(--dim); }
+  body.glasses #glassesDot { display: block; }
   #exitGlasses { display: none; position: fixed; top: 8px; right: 8px; opacity: .35;
     background: #222; color: #fff; border: 0; border-radius: 8px; padding: 6px 10px; font-size: 14px; }
   body.glasses #exitGlasses { display: block; }
@@ -100,6 +106,7 @@
     <button id="toggle">Empezar</button>
   </footer>
   <button id="exitGlasses">Salir</button>
+  <div id="glassesDot">Tocá la pantalla para empezar</div>
 
 <script>
 (() => {
@@ -132,7 +139,17 @@
   $('bigger').onclick = () => { size = Math.min(110, size + 6); store.set('size', size); applyStyle(); };
   $('color').onchange = () => { store.set('color', $('color').value); applyStyle(); };
   $('clear').onclick = () => { captions.querySelectorAll('p.line').forEach(p => p.remove()); interimEl.textContent = ''; };
-  $('glassesBtn').onclick = () => { document.body.classList.add('glasses'); };
+  $('glassesBtn').onclick = e => { e.stopPropagation(); document.body.classList.add('glasses'); };
+  // Lentes (pantalla 600x600) o link con ?lentes=1 -> modo lentes automatico
+  const params = new URLSearchParams(location.search);
+  if (params.get('lentes') === '1' || (Math.max(innerWidth, innerHeight) <= 640 && Math.abs(innerWidth - innerHeight) < 80)) {
+    document.body.classList.add('glasses');
+  }
+  if (params.get('lang')) { const l = params.get('lang'); if ([...$('lang').options].some(o => o.value === l)) $('lang').value = l; }
+  // En modo lentes, tocar en cualquier lado empieza / para
+  captions.addEventListener('click', () => {
+    if (document.body.classList.contains('glasses')) $('toggle').click();
+  });
   $('exitGlasses').onclick = () => { document.body.classList.remove('glasses'); };
 
   const setStatus = (html, err = false) => { statusEl.innerHTML = html; statusEl.classList.toggle('err', err); };
@@ -167,6 +184,8 @@
     lastLine = p;
     const lines = captions.querySelectorAll('p.line');
     if (lines.length > MAX_LINES) lines[0].remove();
+    const all = captions.querySelectorAll('p.line');
+    all.forEach((el, i) => el.classList.toggle('recent', i >= all.length - 2));
     $('hint') && $('hint').remove();
   };
 
@@ -209,6 +228,7 @@
     try { rec.start(); } catch (err) { setStatus('No se pudo iniciar: ' + err.message, true); return; }
     listening = true;
     keepAwake();
+    $('glassesDot').innerHTML = '<span class="dot"></span>Escuchando · tocá para parar';
     $('toggle').textContent = 'Parar';
     $('toggle').classList.add('on');
   };
@@ -218,6 +238,7 @@
     if (rec) { rec.onend = null; try { rec.stop(); } catch {} }
     if (interimEl.textContent) { addFinal(interimEl.textContent); interimEl.textContent = ''; }
     if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    $('glassesDot').textContent = 'Tocá la pantalla para empezar';
     $('toggle').textContent = 'Empezar';
     $('toggle').classList.remove('on');
     setStatus('');
